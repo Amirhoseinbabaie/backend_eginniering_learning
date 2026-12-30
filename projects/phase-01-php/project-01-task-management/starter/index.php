@@ -16,10 +16,17 @@ Enum Status: string
     case COMPLETED = "completed";
 }
 
+interface TaskStorageInterface
+{
+    public function save(Task $task): Task;
+    public function findById(string $id): ?Task;
+    public function findAll(): array;
+    public function delete(string $id): bool;
+}
 
 final class Task
 {
-    private int $id;
+    private string $id;
     private string $title;
     private ?string $description;
     private Status $status;
@@ -27,7 +34,7 @@ final class Task
     private DateTimeImmutable $createdAt;
 
     public function __construct(
-        int $id,
+        string $id,
         string $title,
         ?string $description,
         Priority $priority
@@ -40,7 +47,7 @@ final class Task
         $this->createdAt = new DateTimeImmutable();
     }
 
-    public function getId(): int
+    public function getId(): string
     {
         return $this->id;
     }
@@ -119,43 +126,88 @@ final class Task
     }
 }
 
-final class TaskManager
+
+class ArrayStorage implements TaskStorageInterface
 {
-    /** @var list<Task> */
     private array $tasks = [];
 
-    private int $nextId = 1;
+    public function save(Task $task) : Task
+    {
+        array_push($this->tasks, $task);
+        return $task;
+    }
+    public function findAll() : array
+    {
+        return $this->tasks;
+    }
+
+    public function findById(string $id) : ?Task
+    {
+        foreach ($this->tasks as $task)
+        {
+            if ($task->getId() == $id)
+                return $task;
+        }
+        return null;
+    }
+    public function delete(string $id) : bool
+    {
+        return true;
+    }
+}
+
+final class TaskManager
+{
+    private TaskStorageInterface $storage;
+
+    public function __construct(TaskStorageInterface $storage)
+    {
+        $this->storage = $storage;
+    }
+
+    function guidv4($data = null) {
+        // Generate 16 bytes (128 bits) of random data or use the data passed into the function.
+        $data = $data ?? random_bytes(16);
+        assert(strlen($data) == 16);
+
+        // Set version to 0100
+        $data[6] = chr(ord($data[6]) & 0x0f | 0x40);
+        // Set bits 6-7 to 10
+        $data[8] = chr(ord($data[8]) & 0x3f | 0x80);
+
+        // Output the 36 character UUID.
+        return vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($data), 4));
+    }
 
     public function create(
         string $title,
         ?string $description = null,
-        Priority $priority = Priority::NORMAL
+        Priority $priority = Priority::NORMAL,
     ): Task {
-        if (trim($title) === "" || strlen($title) === 0) {
+        if (trim($title) === "") {
             throw new InvalidArgumentException("Title is required.");
         }
 
         $task = new Task(
-            $this->nextId++,
+            $this->guidv4(),
             $title,
             $description,
             $priority
         );
 
-        $this->tasks[] = $task;
+        $this->storage->save($task);
 
         return $task;
     }
 
-    public function changeStatus(int $id, Status $status): void
+    public function changeStatus(string $id, Status $status): void
     {
-        foreach ($this->tasks as $task) {
-            if ($task->getId() === $id) {
-                // Intentionally direct mutation; transition rules are incomplete.
-                $task->changeStatus($status);
+        $task = $this->storage->findById($id);
+        if ($task->getId() != null && $task->getId() === $id) {
+            // Intentionally direct mutation; transition rules are incomplete.
+            $task->changeStatus($status);
 
-                return;
-            }
+            return;
         }
 
         throw new RuntimeException("Task not found.");
@@ -164,12 +216,13 @@ final class TaskManager
     /** @return list<Task> */
     public function all(): array
     {
-        return $this->tasks;
+        return $this->storage->findAll();
     }
 
     public function printAll(): void
     {
-        foreach ($this->tasks as $task) {
+        $tasks = $this->storage->findAll();
+        foreach ($tasks as $task) {
             echo sprintf(
                 "#%d [%s] %s (priority: %s)\n",
                 $task->getId(),
@@ -180,8 +233,8 @@ final class TaskManager
         }
     }
 }
-
-$manager = new TaskManager();
+$array_storage = new ArrayStorage();
+$manager = new TaskManager($array_storage);
 
 $first = $manager->create(
     "Review queue behavior",
